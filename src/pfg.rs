@@ -1,14 +1,17 @@
 #![allow(dead_code)]
 #![warn(clippy::pedantic)]
 #![deny(clippy::style, clippy::perf, clippy::correctness, clippy::complexity)]
+use std::collections::HashMap;
+
 use crate::particle::Particle;
 use crate::vector::Vector3;
 use crate::vector3;
+/// Main trait that returns a force that acts over a `particle` in a interval `dt` in which may or may not
+/// have `others` influence it.
 pub trait ParticleForceGenerator {
-    fn update_force(&self, particle: &Particle, others: &[&Particle], delta_t: f64)
-    -> Vector3<f64>;
+    fn update_force(&self, particle: &Particle, others: &[&Particle], dt: f64) -> Vector3<f64>;
 }
-
+/// Structs that holds a `force` that acts over a `particle`
 pub struct ParticleForceRegistration {
     pub(crate) particle: usize,
     pub(crate) force: Box<dyn ParticleForceGenerator>,
@@ -21,28 +24,43 @@ impl ParticleForceRegistration {
     }
 }
 
+/// Structs that holds all the forces that are acting over the particles.
 #[derive(Default)]
 pub struct ParticleForceRegistry {
-    pub registry: Vec<ParticleForceRegistration>,
+    pub(crate) registry: HashMap<usize, ParticleForceRegistration>,
+    pub(crate) index: usize,
 }
 
 impl ParticleForceRegistry {
+    /// Creates a new empty Registry
     #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
-    pub fn push_force(&mut self, force: ParticleForceRegistration) {
-        self.registry.push(force);
+    /// Push a force into to the registry.
+    /// Returns the index of that force
+    pub fn push_force(&mut self, force: ParticleForceRegistration) -> usize {
+        let id = self.index;
+        self.registry.insert(self.index, force);
+        self.index += 1;
+        id
     }
+    /// Remove a force at the `index`.
     pub fn pop_force(&mut self, index: usize) -> Option<ParticleForceRegistration> {
-        if index < self.registry.len() {
-            return Some(self.registry.remove(index));
-        }
-        None
+        self.registry.remove(&index)
     }
-
+    /// Clear all the forces
     pub fn clear_forces(&mut self) {
         self.registry.clear();
+    }
+
+    #[must_use]
+    pub fn get_force(&self, index: usize) -> Option<&ParticleForceRegistration> {
+        self.registry.get(&index)
+    }
+    #[must_use]
+    pub fn get_force_mut(&mut self, index: usize) -> Option<&mut ParticleForceRegistration> {
+        self.registry.get_mut(&index)
     }
 }
 
@@ -59,8 +77,15 @@ impl ParticleForceRegistry {
 //     }
 // }
 
+/// Implements Gravity, with `direction`. Defaults to earth gravity pulling in the negative `y`.
 pub struct Gravity {
     direction: Vector3<f64>,
+}
+
+impl Gravity {
+    pub fn new(direction: Vector3<f64>) -> Self {
+        Self { direction }
+    }
 }
 
 impl Default for Gravity {
@@ -79,7 +104,7 @@ impl ParticleForceGenerator for Gravity {
         _delta_t: f64,
     ) -> Vector3<f64> {
         if !particle.has_finite_mass() {
-            return Vector3::default();
+            return vector3![0.0, 0.0, 0.0];
         }
         self.direction * particle.mass
     }

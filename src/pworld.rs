@@ -1,16 +1,26 @@
 use std::collections::HashMap;
 
+use raylib::math::Vector2;
+
 use crate::particle::Particle;
-use crate::pcolision::{ParticleContact, ParticleContactResolver, Resolution};
+use crate::pcolision::{ParticleContact, ParticleContactResolver};
 use crate::pcontact::ParticleContactGenerator;
 use crate::pfg::{ParticleForceGenerator, ParticleForceRegistration, ParticleForceRegistry};
+use crate::vector::Vector3;
 
+/// Principal struct that handles the simulation of many particles.
+/// It stores the particles indexed by their creation.
+/// It has all the forces that are acting on particles.
+/// It has a contact resolver that resolves particles colision with each other or
+/// with scenary.
+/// It has generators of contacts, like ground, and particle colision.
 pub struct ParticleWorld {
     pub particles: HashMap<usize, Particle>,
-    pub index: usize,
-    pub registry: ParticleForceRegistry,
+    particle_index: usize,
+    pub force_registry: ParticleForceRegistry,
     pub resolver: ParticleContactResolver,
-    pub contact_generators: Vec<Box<dyn ParticleContactGenerator>>,
+    pub contact_generators: HashMap<usize, Box<dyn ParticleContactGenerator>>,
+    contact_index: usize,
     pub contacts: Vec<ParticleContact>,
     pub max_contact: usize,
 }
@@ -20,35 +30,63 @@ impl ParticleWorld {
     pub fn new(max_contact: usize, iterations: usize) -> Self {
         Self {
             particles: HashMap::new(),
-            index: 0,
-            registry: ParticleForceRegistry::new(),
+            particle_index: 0,
+            force_registry: ParticleForceRegistry::new(),
             resolver: ParticleContactResolver::new(iterations),
-            contact_generators: Vec::new(),
+            contact_generators: HashMap::new(),
+            contact_index: 0,
             contacts: Vec::with_capacity(max_contact),
             max_contact,
         }
     }
+    /// Push a particle in to the world. Returns the index of the particle so
+    /// that forces can be applied on then.
     pub fn push_particle(&mut self, particle: Particle) -> usize {
-        self.particles.insert(self.index, particle);
-        let id = self.index;
-        self.index += 1;
+        self.particles.insert(self.particle_index, particle);
+        let id = self.particle_index;
+        self.particle_index += 1;
         id
     }
-    pub fn push_force(&mut self, particle_id: usize, force: Box<dyn ParticleForceGenerator>) {
-        self.registry.push_force(ParticleForceRegistration {
+    /// Push a `force` that will be applied to a particle that is in id `particle_id`.
+    /// The force will be applied only to that particle.
+    #[must_use]
+    pub fn push_force(
+        &mut self,
+        particle_id: usize,
+        force: Box<dyn ParticleForceGenerator>,
+    ) -> usize {
+        self.force_registry.push_force(ParticleForceRegistration {
             particle: particle_id,
             force,
-        });
+        })
+    }
+    pub fn pop_force(&mut self, index: usize) -> Option<ParticleForceRegistration> {
+        self.force_registry.pop_force(index)
+    }
+    #[must_use]
+    pub fn get_force(&self, index: usize) -> Option<&ParticleForceRegistration> {
+        self.force_registry.get_force(index)
     }
 
+    #[must_use]
+    pub fn get_force_mut(&mut self, index: usize) -> Option<&mut ParticleForceRegistration> {
+        self.force_registry.get_force_mut(index)
+    }
+
+    /// Given a `index` returns the reference Particle associated to that index, if it exists
     #[must_use]
     pub fn get_particle(&self, index: usize) -> Option<&Particle> {
         self.particles.get(&index)
     }
+    /// Clear all the contacts from the previous frames. That is needed because of the
+    /// max number of iterations that could lead to a excess of unresolved contacts.
     pub fn start_frame(&mut self) {
         self.contacts.clear();
     }
-
+    /// Given a `index`, remove the particle associated to that index, if it exists.
+    /// <div class="warning">
+    /// That index will never be used again, so it "wastes" a bit o memory.
+    /// </div>
     pub fn pop_particle(&mut self, index: usize) -> Option<Particle> {
         if self.particles.contains_key(&index) {
             return self.particles.remove(&index);
@@ -57,43 +95,28 @@ impl ParticleWorld {
     }
 
     /// Clear all the particles in the registry.
+    /// <div class="note">
     /// Note that it also clears the contacts, because it doesn't make
     /// sense to have contacts in a particles that don't exists anymore.
+    /// </div>
     pub fn clear_particles(&mut self) {
         self.particles.clear();
         self.contacts.clear();
     }
-
-    pub fn resolve_particles(&mut self, resolution: Resolution) {
-        if let Some(particle) = self.particles.get_mut(&resolution.index_particle_a) {
-            particle.position += resolution.p_particle_a;
-            particle.velocity += resolution.v_particle_a
-        }
-        let Some(index_particle_b) = resolution.index_particle_b else {
-            return;
-        };
-        if let Some(particle) = self.particles.get_mut(&index_particle_b) {
-            particle.position += resolution
-                .p_particle_b
-                .expect("Must exist since particle b exists");
-
-            particle.velocity += resolution
-                .v_particle_b
-                .expect("Must exist since particle b exists");
-        }
-    }
-
-    pub fn update_forces(&mut self, delta_t: f64) {
+    /// Updates the forces that are applied at each particle. Since each force
+    /// registration contains the index that say in which particle it is acting
+    /// on, we just gather up that forces and apply it.
+    fn update_forces(&mut self, dt: f64) {
         let forces = self
+            .force_registry
             .registry
-            .registry
-            .iter()
+            .values()
             .map(|reg| {
                 (
                     reg.force.update_force(
                         &self.particles[&reg.particle],
                         self.particles.values().collect::<Vec<_>>().as_slice(),
-                        delta_t,
+                        dt,
                     ),
                     reg.particle,
                 )
@@ -107,7 +130,11 @@ impl ParticleWorld {
                 .add_force(f);
         }
     }
-
+    /// Main function that runs a frame of our physics. It has the function of:
+    /// 1) Update the forces acting on each particle
+    /// 2) Integrate the particle
+    /// 3) For each contact generator, generate all the contacts on that frame, up to `self.max_contact`
+    /// 4) Resolve each contact, if there are any.
     pub fn run(&mut self, dt: f64) {
         self.update_forces(dt);
         for particle in self.particles.values_mut() {
@@ -118,16 +145,45 @@ impl ParticleWorld {
             if self.contacts.len() >= self.max_contact {
                 break;
             }
-            let mut contacts =
-                generator.add_contact(particles.as_slice(), self.max_contact - self.contacts.len());
+            let mut contacts = generator
+                .1
+                .add_contact(particles.as_slice(), self.max_contact - self.contacts.len());
             self.contacts.append(&mut contacts);
         }
         if !self.contacts.is_empty() {
-            self.contacts.sort_unstable_by(|a, b| b.cmp(a));
-            let resolutions = self.resolver.resolve(&self.contacts, dt);
-            for resolution in resolutions {
-                self.resolve_particles(resolution);
-            }
+            self.contacts
+                .sort_unstable_by(|a, b| b.penetration.total_cmp(&a.penetration));
+            self.resolver
+                .resolve(&self.contacts, &mut self.particles, dt);
         }
+    }
+    pub fn push_contact(&mut self, contact_generator: Box<dyn ParticleContactGenerator>) -> usize {
+        let id = self.contact_index;
+        self.contact_generators
+            .insert(self.contact_index, contact_generator);
+        self.contact_index += 1;
+        id
+    }
+    pub fn pop_contact(&mut self, index: usize) -> Option<Box<dyn ParticleContactGenerator>> {
+        self.contact_generators.remove(&index)
+    }
+
+    pub fn get_contact(&mut self, index: usize) -> Option<&dyn ParticleContactGenerator> {
+        self.contact_generators.get(&index).map(|v| &**v)
+    }
+
+    pub fn get_contact_mut(
+        &mut self,
+        index: usize,
+    ) -> Option<&mut Box<dyn ParticleContactGenerator>> {
+        self.contact_generators.get_mut(&index)
+    }
+
+    pub fn make_rect(&mut self, p1: Vector3<f64>, p2: Vector3<f64>) {
+        let lns1 = (Vector3::new(p1.x, p1.y, 0.0), Vector3::new(p1.x, p2.y, 0.0));
+        let lns2 = (Vector3::new(p1.x, p2.y, 0.0), Vector3::new(p2.x, p2.y, 0.0));
+        let lns3 = (Vector3::new(p2.x, p2.y, 0.0), Vector3::new(p2.x, p1.y, 0.0));
+        let lns4 = (Vector3::new(p2.x, p1.y, 0.0), Vector3::new(p1.x, p1.y, 0.0));
+        todo!()
     }
 }

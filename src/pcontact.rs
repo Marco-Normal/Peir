@@ -1,13 +1,11 @@
 #![allow(dead_code)]
 #![warn(clippy::pedantic)]
 #![deny(clippy::style, clippy::perf, clippy::correctness, clippy::complexity)]
-
-use std::collections::HashMap;
-
-use crate::pcolision::Properties;
 use crate::vector3;
 use crate::{particle::Particle, pcolision::ParticleContact, vector::Vector3};
-
+use std::collections::HashMap;
+/// Main trait that generates contacts. It generates a vec with the upper lenght of
+/// `limit`.
 pub trait ParticleContactGenerator {
     fn add_contact(
         &self,
@@ -15,7 +13,9 @@ pub trait ParticleContactGenerator {
         limit: usize,
     ) -> Vec<ParticleContact>;
 }
-
+/// Simulates ground, or walls. It is defined by a `normal`, giving the direction of the
+/// structure and the `offset` in that direction. The contact has a `restitution` were 1.0
+/// means a perfect elastic collision and a value of 0.0 means a inelastic collision.
 pub struct GroundContact {
     normal: Vector3<f64>,
     offset: f64,
@@ -24,6 +24,8 @@ pub struct GroundContact {
 
 impl GroundContact {
     #[must_use]
+    /// Generates a new `GroundContact` pointing at `normal` with `offset` and coefficient
+    /// of `restitution`
     pub fn new(normal: Vector3<f64>, offset: f64, restitution: f64) -> Self {
         Self {
             normal: normal.normalize(),
@@ -32,6 +34,7 @@ impl GroundContact {
         }
     }
     #[must_use]
+    /// Generates a floor with the correct normal with `offset` and `restitution`
     pub fn floor(offset: f64, restitution: f64) -> Self {
         Self {
             normal: vector3![0.0, 1.0, 0.0],
@@ -39,6 +42,8 @@ impl GroundContact {
             restitution,
         }
     }
+
+    /// Generates a ceilling with the correct normal with `offset` and `restitution`
     #[must_use]
     pub fn ceilling(offset: f64, restitution: f64) -> Self {
         Self {
@@ -47,6 +52,8 @@ impl GroundContact {
             restitution,
         }
     }
+
+    /// Generates a right wall with the correct normal with `offset` and `restitution`
     #[must_use]
     pub fn r_wall(offset: f64, restitution: f64) -> Self {
         Self {
@@ -56,6 +63,7 @@ impl GroundContact {
         }
     }
 
+    /// Generates a left wall with the correct normal with `offset` and `restitution`
     #[must_use]
     pub fn l_wall(offset: f64, restitution: f64) -> Self {
         Self {
@@ -80,9 +88,8 @@ impl ParticleContactGenerator for GroundContact {
             let distance = particle.position.scalar_prod(&self.normal) - self.offset;
             if distance <= particle.radius {
                 let penetration = particle.radius - distance;
-                let contact_property = Properties::from((**i, &**particle));
                 let contact = ParticleContact {
-                    particle_a: contact_property,
+                    particle_a: **i,
                     particle_b: None,
                     restitution: self.restitution,
                     normal: self.normal,
@@ -95,14 +102,48 @@ impl ParticleContactGenerator for GroundContact {
     }
 }
 
-type GridKey = (i64, i64, i64);
+struct ClosedBox {
+    walls: [GroundContact; 4],
+}
 
+impl ClosedBox {
+    fn new(top_corner: Vector3<f64>, bottom_corner: Vector3<f64>) -> Self {
+        let lns1 = (
+            Vector3::new(top_corner.x, top_corner.y, 0.0),
+            Vector3::new(top_corner.x, bottom_corner.y, 0.0),
+        );
+        let lns2 = (
+            Vector3::new(top_corner.x, bottom_corner.y, 0.0),
+            Vector3::new(bottom_corner.x, bottom_corner.y, 0.0),
+        );
+        let lns3 = (
+            Vector3::new(bottom_corner.x, bottom_corner.y, 0.0),
+            Vector3::new(bottom_corner.x, top_corner.y, 0.0),
+        );
+        let lns4 = (
+            Vector3::new(bottom_corner.x, top_corner.y, 0.0),
+            Vector3::new(top_corner.x, top_corner.y, 0.0),
+        );
+
+        todo!();
+        Self {
+            walls: [GroundContact::new(normal, offset, restitution)],
+        }
+    }
+}
+
+type GridKey = (i64, i64, i64);
+/// Main struct that handles collision between particles. It is somewhat
+/// optmized that we don't iterate over all the particles, but only in adjacent
+/// cells for the particle that we are looking.
+/// It has a `cell_size` a and a coefficient of `restitution` for the colisions
 pub struct SpatialHashGenerator {
     cell_size: f64,
     restitution: f64,
 }
 
 impl SpatialHashGenerator {
+    /// Creates a generator with `cell_size` and `restitution`
     #[must_use]
     pub fn new(cell_size: f64, restitution: f64) -> Self {
         Self {
@@ -110,6 +151,7 @@ impl SpatialHashGenerator {
             restitution,
         }
     }
+    /// Auxiliary function that given a `position` returns the key of that position.
     #[allow(clippy::cast_possible_truncation)]
     fn get_grid(&self, position: Vector3<f64>) -> GridKey {
         (
@@ -126,46 +168,49 @@ impl ParticleContactGenerator for SpatialHashGenerator {
         particles: &[(&usize, &mut Particle)],
         limit: usize,
     ) -> Vec<ParticleContact> {
-        let mut contacts: Vec<ParticleContact> = Vec::with_capacity(limit);
-        let grid = particles
-            .iter()
-            .map(|(i, p)| {
-                let key = self.get_grid(p.position);
-                (key, vec![**i])
-            })
-            .collect::<HashMap<GridKey, Vec<usize>>>();
-        for (i, p_a) in particles {
+        let mut contacts: Vec<ParticleContact> = Vec::with_capacity(limit); // Pre-allocate
+        let mut grid: HashMap<GridKey, Vec<usize>> = HashMap::new();
+        let mut particle_lookup: HashMap<usize, &Particle> = HashMap::new();
+        // NOTE: This is slow and memory wastefull of always rebuilding the entire grid for each particle
+        // It would be better to cache the grid and update it as needed.
+        for (id, p) in particles {
+            let key = self.get_grid(p.position);
+            grid.entry(key).or_default().push(**id);
+            particle_lookup.insert(**id, &**p);
+        }
+        for (id_a_ref, p_a) in particles {
             if contacts.len() >= limit {
                 return contacts;
             }
+            let id_a = **id_a_ref;
             let center_key = self.get_grid(p_a.position);
+            // Iterate over the adjacent cells.
             for dx in -1..=1 {
                 for dy in -1..=1 {
                     for dz in -1..=1 {
                         let n_key = (center_key.0 + dx, center_key.1 + dy, center_key.2 + dz);
                         if let Some(candidates) = grid.get(&n_key) {
-                            for &c in candidates {
-                                if c == **i {
+                            for &id_b in candidates {
+                                if id_b <= id_a {
                                     continue;
                                 }
-                                let p_b = &particles[c].1;
-                                let mid_line = p_a.position - p_b.position;
-                                let dist_sq = mid_line.squared_magnitude();
-                                let min_dist = p_a.radius * 2.0;
-                                if dist_sq < min_dist.powi(2) && min_dist > 0.00001 {
-                                    let dist = dist_sq.sqrt();
-                                    let normal = mid_line.normalize();
-                                    let penetration = min_dist - dist;
-                                    let prop_a = Properties::from((**i, &**p_a));
-                                    let prop_b = Properties::from((c, &**p_b));
-                                    let contact = ParticleContact {
-                                        particle_a: prop_a,
-                                        particle_b: Some(prop_b),
-                                        restitution: self.restitution,
-                                        normal,
-                                        penetration,
-                                    };
-                                    contacts.push(contact);
+                                if let Some(p_b) = particle_lookup.get(&id_b) {
+                                    let mid_line = p_a.position - p_b.position;
+                                    let dist_sq = mid_line.squared_magnitude();
+                                    let min_dist = p_a.radius + p_b.radius;
+                                    if dist_sq < min_dist * min_dist && dist_sq > f64::EPSILON {
+                                        let dist = dist_sq.sqrt();
+                                        let normal = mid_line.normalize();
+                                        let penetration = min_dist - dist;
+                                        let contact = ParticleContact {
+                                            particle_a: id_a,
+                                            particle_b: Some(id_b),
+                                            restitution: self.restitution,
+                                            normal,
+                                            penetration,
+                                        };
+                                        contacts.push(contact);
+                                    }
                                 }
                             }
                         }

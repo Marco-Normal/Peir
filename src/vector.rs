@@ -111,8 +111,8 @@ macro_rules! impl_floats {
             }
             #[must_use]
             pub fn normalize(&self) -> Self {
-                let magnitude = self.magnitude() + <$t>::EPSILON;
-                if !magnitude.is_finite() {panic!("Something went wrong very")}
+                let magnitude = self.magnitude();
+                if !magnitude.is_finite() {return Self::default();}
                 Self {
                     x: self.x / magnitude,
                     y: self.y / magnitude,

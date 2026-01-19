@@ -1,6 +1,12 @@
 use crate::vector::Vector3;
 
-#[derive(Default, Debug)]
+/// Represents a particle. Contains all the necessary fields
+/// then some to apply most physics calculations needed.
+/// <div class="note">
+/// We waste some memory holding on to `inverse_mass` and `mass`, but
+/// that is ok and warever
+/// </div>
+#[derive(Debug)]
 pub struct Particle {
     pub position: Vector3<f64>,
     pub velocity: Vector3<f64>,
@@ -10,25 +16,53 @@ pub struct Particle {
     pub mass: f64,
     pub force_accum: Vector3<f64>,
     pub radius: f64,
+    pub density: f64,
+}
+
+impl Default for Particle {
+    fn default() -> Self {
+        Self {
+            position: Default::default(),
+            velocity: Default::default(),
+            acceleration: Default::default(),
+            damping: 1.0,
+            inverse_mass: 1.0,
+            mass: 1.0,
+            force_accum: Default::default(),
+            radius: 1.0,
+            density: 1.0 / (4.0 / 3.0 * std::f64::consts::PI * 1.0_f64.powi(3)),
+        }
+    }
 }
 
 impl Particle {
-    pub fn integrate(&mut self, delta_t: f64) {
-        assert!(delta_t > 0.0);
-        self.acceleration
-            .add_scaled_vec_inp(&self.force_accum, self.inverse_mass);
+    /// Integrate the particle using Velocity Verlet logic.
+    /// This is much more stable than Euler for springs and collisions.
+    /// # Panics
+    /// Panics if dt is less or equal to 0.
+    pub fn integrate(&mut self, dt: f64) {
+        if self.inverse_mass <= 0.0 {
+            return;
+        }
+        assert!(dt > 0.0);
+        let resulting_acceleration = self.acceleration + (self.force_accum * self.inverse_mass);
+        self.position.add_scaled_vec_inp(&self.velocity, dt);
+        self.position
+            .add_scaled_vec_inp(&resulting_acceleration, 0.5 * dt * dt);
         self.velocity
-            .add_scaled_vec_inp(&self.acceleration, delta_t);
+            .add_scaled_vec_inp(&((resulting_acceleration + self.acceleration) * 0.5), dt);
         self.velocity *= self.damping;
-        self.position.add_scaled_vec_inp(&self.velocity, delta_t);
         self.clear_accumulator();
     }
+    /// Check if particle hass finite mass
     pub fn has_finite_mass(&self) -> bool {
-        self.inverse_mass.is_normal()
+        self.inverse_mass.is_finite()
     }
+    /// Clears the forces acting in the particle
     pub fn clear_accumulator(&mut self) {
         self.force_accum = Vector3::default();
     }
+    /// Add a force that acts in the particle
     pub fn add_force(&mut self, force: &Vector3<f64>) {
         self.force_accum += *force;
     }
@@ -43,6 +77,7 @@ pub struct ParticleBuilder {
     pub mass: f64,
     pub force_accum: Vector3<f64>,
     pub radius: f64,
+    pub density: f64,
 }
 
 impl Default for ParticleBuilder {
@@ -56,6 +91,7 @@ impl Default for ParticleBuilder {
             mass: 1.0,
             force_accum: Default::default(),
             radius: 5.0,
+            density: 1.0,
         }
     }
 }
@@ -103,6 +139,9 @@ impl ParticleBuilder {
             ..self
         }
     }
+    pub fn density(self, density: f64) -> Self {
+        Self { density, ..self }
+    }
 
     pub fn build(self) -> Particle {
         Particle {
@@ -114,6 +153,7 @@ impl ParticleBuilder {
             mass: self.mass,
             force_accum: self.force_accum,
             radius: self.radius,
+            density: self.density,
         }
     }
 }
