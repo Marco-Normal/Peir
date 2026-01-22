@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use raylib::math::Vector2;
+use raylib::error::Error;
 use raylib::prelude::RaylibDrawHandle;
 
 use crate::particle::Particle;
@@ -181,6 +181,46 @@ impl ParticleWorld {
     pub fn render_particles(&self, rl_handle: &mut RaylibDrawHandle) {
         for particle in self.particles.values() {
             particle.render(rl_handle)
+        }
+    }
+    pub fn render_contacts(&self, rl_handle: &mut RaylibDrawHandle) {
+        for contact in self.contact_generators.values() {
+            contact.render(rl_handle);
+        }
+    }
+    pub fn modify(&mut self, particle_id: usize) -> ParticleModifier<'_> {
+        ParticleModifier::modify(self, particle_id)
+    }
+}
+
+pub struct ParticleModifier<'a> {
+    world: &'a mut ParticleWorld,
+    particle: usize,
+    forces: Vec<ParticleForceRegistration>,
+}
+
+impl<'a> ParticleModifier<'a> {
+    pub fn modify(world: &'a mut ParticleWorld, particle: usize) -> Self {
+        Self {
+            world,
+            particle,
+            forces: Vec::new(),
+        }
+    }
+    pub fn push_force<F>(self, force: F) -> Self
+    where
+        F: ParticleForceGenerator + 'static,
+    {
+        let mut forces = self.forces;
+        forces.push(ParticleForceRegistration {
+            particle: self.particle,
+            force: Box::new(force),
+        });
+        Self { forces, ..self }
+    }
+    pub fn apply(self) {
+        for force in self.forces {
+            let _ = self.world.push_force(self.particle, force.force);
         }
     }
 }

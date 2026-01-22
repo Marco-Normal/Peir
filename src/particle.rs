@@ -77,7 +77,7 @@ impl Particle {
     }
     fn gradient_speed(&self) -> Color {
         const MAX_SPEED: f64 = 256.0;
-        let speed = (self.velocity.magnitude() / MAX_SPEED).max(1.0);
+        let speed = (self.velocity.magnitude() / MAX_SPEED).clamp(0.0, 1.0);
         Color::lerp(&LOW_SPEED, HIGH_SPEED, speed as f32)
     }
     pub fn render(&self, rl_handle: &mut RaylibDrawHandle) {

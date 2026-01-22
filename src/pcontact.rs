@@ -2,9 +2,9 @@
 #![warn(clippy::pedantic)]
 #![deny(clippy::style, clippy::perf, clippy::correctness, clippy::complexity)]
 use raylib::color::Color;
+use raylib::math::Vector2;
 use raylib::prelude::{RaylibDraw, RaylibDrawHandle};
 
-use crate::vector3;
 use crate::{particle::Particle, pcolision::ParticleContact, vector::Vector3};
 use std::collections::HashMap;
 /// Main trait that generates contacts. It generates a vec with the upper lenght of
@@ -15,6 +15,7 @@ pub trait ParticleContactGenerator {
         particles: &[(&usize, &mut Particle)],
         limit: usize,
     ) -> Vec<ParticleContact>;
+    fn render(&self, rl_handle: &mut RaylibDrawHandle);
 }
 /// Simulates ground, or walls. It is defined by a `start` and `end` point.
 /// The contact has a `restitution` were 1.0 means a perfect elastic collision
@@ -38,11 +39,10 @@ impl GroundContact {
     }
 
     pub fn render(&self, rl_handle: &mut RaylibDrawHandle) {
-        rl_handle.draw_line(
-            self.start.x as i32,
-            self.start.y as i32,
-            self.end.x as i32,
-            self.end.y as i32,
+        rl_handle.draw_line_ex(
+            Vector2::new(self.start.x as f32, self.start.y as f32),
+            Vector2::new(self.end.x as f32, self.end.y as f32),
+            2.0,
             Color::WHITE,
         );
     }
@@ -96,6 +96,10 @@ impl ParticleContactGenerator for GroundContact {
         }
         contacts
     }
+
+    fn render(&self, rl_handle: &mut RaylibDrawHandle) {
+        self.render(rl_handle);
+    }
 }
 
 pub struct ClosedBox {
@@ -133,10 +137,76 @@ impl ParticleContactGenerator for ClosedBox {
         limit: usize,
     ) -> Vec<ParticleContact> {
         let mut contacts = Vec::with_capacity(limit);
-        for wall in &self.walls {
-            contacts.append(&mut wall.add_contact(particles, limit));
+
+        let x_min = self.walls[3].start.x;
+        let x_max = self.walls[1].start.x;
+        let y_min = self.walls[0].start.y;
+        let y_max = self.walls[2].start.y;
+        let restitution = self.walls[0].restitution;
+
+        for (id, p) in particles {
+            // Check Left
+            if p.position.x - p.radius < x_min {
+                if contacts.len() >= limit {
+                    break;
+                }
+                let penetration = x_min - (p.position.x - p.radius);
+                contacts.push(ParticleContact {
+                    particle_a: **id,
+                    particle_b: None,
+                    restitution,
+                    normal: Vector3::new(1.0, 0.0, 0.0),
+                    penetration,
+                });
+            }
+            // Check Right
+            if p.position.x + p.radius > x_max {
+                if contacts.len() >= limit {
+                    break;
+                }
+                let penetration = (p.position.x + p.radius) - x_max;
+                contacts.push(ParticleContact {
+                    particle_a: **id,
+                    particle_b: None,
+                    restitution,
+                    normal: Vector3::new(-1.0, 0.0, 0.0),
+                    penetration,
+                });
+            }
+            // Check Top
+            if p.position.y - p.radius < y_min {
+                if contacts.len() >= limit {
+                    break;
+                }
+                let penetration = y_min - (p.position.y - p.radius);
+                contacts.push(ParticleContact {
+                    particle_a: **id,
+                    particle_b: None,
+                    restitution,
+                    normal: Vector3::new(0.0, 1.0, 0.0),
+                    penetration,
+                });
+            }
+            // Check Bottom
+            if p.position.y + p.radius > y_max {
+                if contacts.len() >= limit {
+                    break;
+                }
+                let penetration = (p.position.y + p.radius) - y_max;
+                contacts.push(ParticleContact {
+                    particle_a: **id,
+                    particle_b: None,
+                    restitution,
+                    normal: Vector3::new(0.0, -1.0, 0.0),
+                    penetration,
+                });
+            }
         }
         contacts
+    }
+
+    fn render(&self, rl_handle: &mut RaylibDrawHandle) {
+        self.render(rl_handle);
     }
 }
 
@@ -228,4 +298,6 @@ impl ParticleContactGenerator for SpatialHashGenerator {
         }
         contacts
     }
+
+    fn render(&self, _rl_handle: &mut RaylibDrawHandle) {}
 }
