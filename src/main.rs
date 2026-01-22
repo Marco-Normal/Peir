@@ -1,7 +1,8 @@
 #![allow(dead_code)]
 #![warn(clippy::pedantic)]
 #![deny(clippy::style, clippy::perf, clippy::correctness, clippy::complexity)]
-use peir::pcontact::{GroundContact, SpatialHashGenerator};
+use peir::particle::ParticleBuilder;
+use peir::pcontact::{ClosedBox, GroundContact, SpatialHashGenerator};
 use peir::pworld::ParticleWorld;
 use raylib::prelude::*;
 
@@ -17,21 +18,63 @@ fn main() {
         .title("Simple Particle Simulation")
         .build();
     rl.set_target_fps(60);
-    let dt = rl.get_frame_time();
     let mut world = ParticleWorld::new(100000, 100000);
-    let (width, height) = (600.0, 800.0);
-    let floor = Box::new(GroundContact::floor(-height, 1.0));
-    let r_wall = Box::new(GroundContact::r_wall(-width, 1.0));
-    let ceil = Box::new(GroundContact::ceilling(0.0, 1.0));
-    let l_wall = Box::new(GroundContact::l_wall(0.0, 1.0));
-    world.contact_generators.push(floor);
-    world.contact_generators.push(r_wall);
-    world.contact_generators.push(ceil);
-    world.contact_generators.push(l_wall);
+    let closed_box = Box::new(ClosedBox::new(
+        peir::vector::Vector3 {
+            x: 0.0,
+            y: 0.0,
+            z: 0.0,
+        },
+        peir::vector::Vector3 {
+            x: f64::from(WIDTH),
+            y: f64::from(HEIGHT),
+            z: 0.0,
+        },
+        0.9,
+    ));
+    world.push_contact(closed_box);
+    generate_particles(&mut world, 100, &rl);
     let particle_colider = Box::new(SpatialHashGenerator::new(5.0, 1.0));
-    world.contact_generators.push(particle_colider);
+    world.push_contact(particle_colider);
     // let drag = Box::new(peir::pfg::ParticleDrag::new(0.1, 0.01));
     // world.push_force(pid, drag);
+    let mut paused = true;
+    while !rl.window_should_close() {
+        if rl.is_key_pressed(KeyboardKey::KEY_SPACE) {
+            paused = !paused;
+        }
+        {
+            let mut d = rl.begin_drawing(&thread);
+            d.clear_background(Color::BLACK);
+            if !paused {
+                // world.start_frame();
+                world.run(DT);
+            }
+            world.render_particles(&mut d);
+            d.draw_fps(10, 10);
+        }
+    }
+}
+
+fn generate_particles(world: &mut ParticleWorld, n: usize, rl: &RaylibHandle) {
+    for _ in 0..n {
+        let particle = ParticleBuilder::new()
+            .damping(0.99)
+            .mass(1.0)
+            .density(1.0)
+            .position(peir::vector::Vector3 {
+                x: rl.get_random_value::<f64>(0..rl.get_screen_width()),
+                y: rl.get_random_value::<f64>(0..rl.get_screen_height()),
+                z: (0.0),
+            })
+            .velocity(peir::vector::Vector3 {
+                x: rl.get_random_value::<f64>(-500..500),
+                y: rl.get_random_value::<f64>(-500..500),
+                z: (0.0),
+            })
+            .build();
+        world.push_particle(particle);
+    }
 }
 
 fn set_mass_to_radii(radius: f64) -> f64 {

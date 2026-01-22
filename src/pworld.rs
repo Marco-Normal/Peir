@@ -1,12 +1,12 @@
 use std::collections::HashMap;
 
 use raylib::math::Vector2;
+use raylib::prelude::RaylibDrawHandle;
 
 use crate::particle::Particle;
 use crate::pcolision::{ParticleContact, ParticleContactResolver};
 use crate::pcontact::ParticleContactGenerator;
 use crate::pfg::{ParticleForceGenerator, ParticleForceRegistration, ParticleForceRegistry};
-use crate::vector::Vector3;
 
 /// Principal struct that handles the simulation of many particles.
 /// It stores the particles indexed by their creation.
@@ -178,12 +178,9 @@ impl ParticleWorld {
     ) -> Option<&mut Box<dyn ParticleContactGenerator>> {
         self.contact_generators.get_mut(&index)
     }
-
-    pub fn make_rect(&mut self, p1: Vector3<f64>, p2: Vector3<f64>) {
-        let lns1 = (Vector3::new(p1.x, p1.y, 0.0), Vector3::new(p1.x, p2.y, 0.0));
-        let lns2 = (Vector3::new(p1.x, p2.y, 0.0), Vector3::new(p2.x, p2.y, 0.0));
-        let lns3 = (Vector3::new(p2.x, p2.y, 0.0), Vector3::new(p2.x, p1.y, 0.0));
-        let lns4 = (Vector3::new(p2.x, p1.y, 0.0), Vector3::new(p1.x, p1.y, 0.0));
-        todo!()
+    pub fn render_particles(&self, rl_handle: &mut RaylibDrawHandle) {
+        for particle in self.particles.values() {
+            particle.render(rl_handle)
+        }
     }
 }

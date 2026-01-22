@@ -26,9 +26,13 @@ impl GroundContact {
     #[must_use]
     /// Generates a new `GroundContact` pointing at `normal` with `offset` and coefficient
     /// of `restitution`
-    pub fn new(normal: Vector3<f64>, offset: f64, restitution: f64) -> Self {
+    pub fn new(start: Vector3<f64>, end: Vector3<f64>, restitution: f64) -> Self {
+        let vec = end - start;
+        // Rotate vector (x, y) -> (-y, x) to get normal pointing "left" relative to the line direction
+        let normal = vector3![-vec.y, vec.x, 0.0].normalize();
+        let offset = normal.scalar_prod(&start);
         Self {
-            normal: normal.normalize(),
+            normal,
             offset,
             restitution,
         }
@@ -102,12 +106,12 @@ impl ParticleContactGenerator for GroundContact {
     }
 }
 
-struct ClosedBox {
+pub struct ClosedBox {
     walls: [GroundContact; 4],
 }
 
 impl ClosedBox {
-    fn new(top_corner: Vector3<f64>, bottom_corner: Vector3<f64>) -> Self {
+    pub fn new(top_corner: Vector3<f64>, bottom_corner: Vector3<f64>, restitution: f64) -> Self {
         let lns1 = (
             Vector3::new(top_corner.x, top_corner.y, 0.0),
             Vector3::new(top_corner.x, bottom_corner.y, 0.0),
@@ -125,10 +129,28 @@ impl ClosedBox {
             Vector3::new(top_corner.x, top_corner.y, 0.0),
         );
 
-        todo!();
         Self {
-            walls: [GroundContact::new(normal, offset, restitution)],
+            walls: [
+                GroundContact::new(lns1.0, lns1.1, restitution),
+                GroundContact::new(lns2.0, lns2.1, restitution),
+                GroundContact::new(lns3.0, lns3.1, restitution),
+                GroundContact::new(lns4.0, lns4.1, restitution),
+            ],
         }
+    }
+}
+
+impl ParticleContactGenerator for ClosedBox {
+    fn add_contact(
+        &self,
+        particles: &[(&usize, &mut Particle)],
+        limit: usize,
+    ) -> Vec<ParticleContact> {
+        let mut contacts = Vec::with_capacity(limit);
+        for wall in &self.walls {
+            contacts.append(&mut wall.add_contact(particles, limit / 4));
+        }
+        contacts
     }
 }
 

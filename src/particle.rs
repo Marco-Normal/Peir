@@ -1,5 +1,14 @@
-use crate::vector::Vector3;
+#![allow(dead_code)]
+#![warn(clippy::pedantic)]
+#![deny(clippy::style, clippy::perf, clippy::correctness, clippy::complexity)]
+use raylib::{
+    color::Color,
+    prelude::{RaylibDraw, RaylibDrawHandle},
+};
 
+use crate::vector::Vector3;
+pub const LOW_SPEED: Color = Color::new(80, 250, 123, 255);
+pub const HIGH_SPEED: Color = Color::new(255, 85, 85, 255);
 /// Represents a particle. Contains all the necessary fields
 /// then some to apply most physics calculations needed.
 /// <div class="note">
@@ -65,6 +74,19 @@ impl Particle {
     /// Add a force that acts in the particle
     pub fn add_force(&mut self, force: &Vector3<f64>) {
         self.force_accum += *force;
+    }
+    fn gradient_speed(&self) -> Color {
+        const MAX_SPEED: f64 = 256.0;
+        let speed = (self.velocity.magnitude() / MAX_SPEED).max(1.0);
+        Color::lerp(&LOW_SPEED, HIGH_SPEED, speed as f32)
+    }
+    pub fn render(&self, rl_handle: &mut RaylibDrawHandle) {
+        rl_handle.draw_circle(
+            self.position.x as i32,
+            self.position.y as i32,
+            self.radius as f32,
+            self.gradient_speed(),
+        );
     }
 }
 
