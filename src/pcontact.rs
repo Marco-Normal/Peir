@@ -1,6 +1,9 @@
 #![allow(dead_code)]
 #![warn(clippy::pedantic)]
 #![deny(clippy::style, clippy::perf, clippy::correctness, clippy::complexity)]
+use raylib::color::Color;
+use raylib::prelude::{RaylibDraw, RaylibDrawHandle};
+
 use crate::vector3;
 use crate::{particle::Particle, pcolision::ParticleContact, vector::Vector3};
 use std::collections::HashMap;
@@ -13,68 +16,35 @@ pub trait ParticleContactGenerator {
         limit: usize,
     ) -> Vec<ParticleContact>;
 }
-/// Simulates ground, or walls. It is defined by a `normal`, giving the direction of the
-/// structure and the `offset` in that direction. The contact has a `restitution` were 1.0
-/// means a perfect elastic collision and a value of 0.0 means a inelastic collision.
+/// Simulates ground, or walls. It is defined by a `start` and `end` point.
+/// The contact has a `restitution` were 1.0 means a perfect elastic collision
+/// and a value of 0.0 means a inelastic collision.
 pub struct GroundContact {
-    normal: Vector3<f64>,
-    offset: f64,
+    pub start: Vector3<f64>,
+    pub end: Vector3<f64>,
     restitution: f64,
 }
 
 impl GroundContact {
     #[must_use]
-    /// Generates a new `GroundContact` pointing at `normal` with `offset` and coefficient
-    /// of `restitution`
+    /// Generates a new `GroundContact` segment from `start` to `end` with a
+    /// coefficient of `restitution`.
     pub fn new(start: Vector3<f64>, end: Vector3<f64>, restitution: f64) -> Self {
-        let vec = end - start;
-        // Rotate vector (x, y) -> (-y, x) to get normal pointing "left" relative to the line direction
-        let normal = vector3![-vec.y, vec.x, 0.0].normalize();
-        let offset = normal.scalar_prod(&start);
         Self {
-            normal,
-            offset,
-            restitution,
-        }
-    }
-    #[must_use]
-    /// Generates a floor with the correct normal with `offset` and `restitution`
-    pub fn floor(offset: f64, restitution: f64) -> Self {
-        Self {
-            normal: vector3![0.0, 1.0, 0.0],
-            offset,
+            start,
+            end,
             restitution,
         }
     }
 
-    /// Generates a ceilling with the correct normal with `offset` and `restitution`
-    #[must_use]
-    pub fn ceilling(offset: f64, restitution: f64) -> Self {
-        Self {
-            normal: vector3![0.0, -1.0, 0.0],
-            offset,
-            restitution,
-        }
-    }
-
-    /// Generates a right wall with the correct normal with `offset` and `restitution`
-    #[must_use]
-    pub fn r_wall(offset: f64, restitution: f64) -> Self {
-        Self {
-            normal: vector3![-1.0, 0.0, 0.0],
-            offset,
-            restitution,
-        }
-    }
-
-    /// Generates a left wall with the correct normal with `offset` and `restitution`
-    #[must_use]
-    pub fn l_wall(offset: f64, restitution: f64) -> Self {
-        Self {
-            normal: vector3![1.0, 0.0, 0.0],
-            offset,
-            restitution,
-        }
+    pub fn render(&self, rl_handle: &mut RaylibDrawHandle) {
+        rl_handle.draw_line(
+            self.start.x as i32,
+            self.start.y as i32,
+            self.end.x as i32,
+            self.end.y as i32,
+            Color::WHITE,
+        );
     }
 }
 
@@ -85,18 +55,40 @@ impl ParticleContactGenerator for GroundContact {
         limit: usize,
     ) -> Vec<ParticleContact> {
         let mut contacts: Vec<ParticleContact> = Vec::with_capacity(limit);
+        let seg_vec = self.end - self.start;
+        let seg_len_sq = seg_vec.squared_magnitude();
+
         for (i, particle) in particles {
             if contacts.len() >= limit {
                 return contacts;
             }
-            let distance = particle.position.scalar_prod(&self.normal) - self.offset;
-            if distance <= particle.radius {
-                let penetration = particle.radius - distance;
+
+            // Find closest point on segment to particle
+            let t = if seg_len_sq > f64::EPSILON {
+                let p_vec = particle.position - self.start;
+                (p_vec.scalar_prod(&seg_vec) / seg_len_sq).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+
+            let closest = self.start + seg_vec * t;
+            let dist_vec = particle.position - closest;
+            let dist_sq = dist_vec.squared_magnitude();
+
+            if dist_sq <= particle.radius * particle.radius {
+                let dist = dist_sq.sqrt();
+                let normal = if dist > f64::EPSILON {
+                    dist_vec.normalize()
+                } else {
+                    Vector3::new(0.0, 1.0, 0.0)
+                };
+
+                let penetration = particle.radius - dist;
                 let contact = ParticleContact {
                     particle_a: **i,
                     particle_b: None,
                     restitution: self.restitution,
-                    normal: self.normal,
+                    normal,
                     penetration,
                 };
                 contacts.push(contact);
@@ -112,30 +104,24 @@ pub struct ClosedBox {
 
 impl ClosedBox {
     pub fn new(top_corner: Vector3<f64>, bottom_corner: Vector3<f64>, restitution: f64) -> Self {
-        let lns1 = (
-            Vector3::new(top_corner.x, top_corner.y, 0.0),
-            Vector3::new(top_corner.x, bottom_corner.y, 0.0),
-        );
-        let lns2 = (
-            Vector3::new(top_corner.x, bottom_corner.y, 0.0),
-            Vector3::new(bottom_corner.x, bottom_corner.y, 0.0),
-        );
-        let lns3 = (
-            Vector3::new(bottom_corner.x, bottom_corner.y, 0.0),
-            Vector3::new(bottom_corner.x, top_corner.y, 0.0),
-        );
-        let lns4 = (
-            Vector3::new(bottom_corner.x, top_corner.y, 0.0),
-            Vector3::new(top_corner.x, top_corner.y, 0.0),
-        );
+        let tl = Vector3::new(top_corner.x, top_corner.y, 0.0);
+        let tr = Vector3::new(bottom_corner.x, top_corner.y, 0.0);
+        let br = Vector3::new(bottom_corner.x, bottom_corner.y, 0.0);
+        let bl = Vector3::new(top_corner.x, bottom_corner.y, 0.0);
 
         Self {
             walls: [
-                GroundContact::new(lns1.0, lns1.1, restitution),
-                GroundContact::new(lns2.0, lns2.1, restitution),
-                GroundContact::new(lns3.0, lns3.1, restitution),
-                GroundContact::new(lns4.0, lns4.1, restitution),
+                GroundContact::new(tl, tr, restitution),
+                GroundContact::new(tr, br, restitution),
+                GroundContact::new(br, bl, restitution),
+                GroundContact::new(bl, tl, restitution),
             ],
+        }
+    }
+
+    pub fn render(&self, rl_handle: &mut RaylibDrawHandle) {
+        for wall in &self.walls {
+            wall.render(rl_handle);
         }
     }
 }
@@ -148,7 +134,7 @@ impl ParticleContactGenerator for ClosedBox {
     ) -> Vec<ParticleContact> {
         let mut contacts = Vec::with_capacity(limit);
         for wall in &self.walls {
-            contacts.append(&mut wall.add_contact(particles, limit / 4));
+            contacts.append(&mut wall.add_contact(particles, limit));
         }
         contacts
     }

@@ -18,7 +18,7 @@ fn main() {
         .title("Simple Particle Simulation")
         .build();
     rl.set_target_fps(60);
-    let mut world = ParticleWorld::new(100000, 100000);
+    let mut world = ParticleWorld::new(100_000_000, 100_000_000);
     let closed_box = Box::new(ClosedBox::new(
         peir::vector::Vector3 {
             x: 0.0,
@@ -30,10 +30,10 @@ fn main() {
             y: f64::from(HEIGHT),
             z: 0.0,
         },
-        0.9,
+        1.0,
     ));
     world.push_contact(closed_box);
-    generate_particles(&mut world, 100, &rl);
+    generate_particles(&mut world, 500, &rl);
     let particle_colider = Box::new(SpatialHashGenerator::new(5.0, 1.0));
     world.push_contact(particle_colider);
     // let drag = Box::new(peir::pfg::ParticleDrag::new(0.1, 0.01));
