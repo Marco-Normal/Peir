@@ -9,7 +9,12 @@ use crate::vector3;
 /// Main trait that returns a force that acts over a `particle` in a interval `dt` in which may or may not
 /// have `others` influence it.
 pub trait ParticleForceGenerator {
-    fn update_force(&self, particle: &Particle, others: &[&Particle], dt: f64) -> Vector3<f64>;
+    fn update_force(
+        &self,
+        particle: &Particle,
+        others: &HashMap<usize, Particle>,
+        dt: f64,
+    ) -> Vector3<f64>;
 }
 /// Structs that holds a `force` that acts over a `particle`
 pub struct ParticleForceRegistration {
@@ -100,7 +105,7 @@ impl ParticleForceGenerator for Gravity {
     fn update_force(
         &self,
         particle: &Particle,
-        _others: &[&Particle],
+        _others: &HashMap<usize, Particle>,
         _delta_t: f64,
     ) -> Vector3<f64> {
         if !particle.has_finite_mass() {
@@ -126,7 +131,7 @@ impl ParticleForceGenerator for ParticleDrag {
     fn update_force(
         &self,
         particle: &Particle,
-        _others: &[&Particle],
+        _others: &HashMap<usize, Particle>,
         _delta_t: f64,
     ) -> Vector3<f64> {
         let mut force = particle.velocity;
@@ -159,16 +164,20 @@ impl ParticleForceGenerator for ParticleSpring {
     fn update_force(
         &self,
         particle: &Particle,
-        others: &[&Particle],
+        others: &HashMap<usize, Particle>,
         _delta_t: f64,
     ) -> Vector3<f64> {
-        let mut force = particle.position;
-        force -= others[self.other].position;
-        let magnitude = force.magnitude();
-        let magnitude = (magnitude - self.rest_lenght) * self.spring_constant;
-        force.normalize_inp();
-        force *= -magnitude;
-        force
+        if let Some(other_particle) = others.get(&self.other) {
+            let mut force = particle.position;
+            force -= other_particle.position;
+            let magnitude = force.magnitude();
+            let magnitude = (magnitude - self.rest_lenght) * self.spring_constant;
+            force.normalize_inp();
+            force *= -magnitude;
+            force
+        } else {
+            Vector3::default()
+        }
     }
 }
 
@@ -200,7 +209,7 @@ impl ParticleForceGenerator for ParticleAnchoredSpring {
     fn update_force(
         &self,
         particle: &Particle,
-        _others: &[&Particle],
+        _others: &HashMap<usize, Particle>,
         _delta_t: f64,
     ) -> Vector3<f64> {
         let mut force = particle.position;
@@ -234,19 +243,23 @@ impl ParticleForceGenerator for ParticleBungee {
     fn update_force(
         &self,
         particle: &Particle,
-        others: &[&Particle],
+        others: &HashMap<usize, Particle>,
         _delta_t: f64,
     ) -> Vector3<f64> {
-        let mut force = particle.position;
-        force -= others[self.other].position;
-        let magnitude = force.magnitude();
-        if magnitude <= self.rest_lenght {
-            return Vector3::default();
+        if let Some(other_particle) = others.get(&self.other) {
+            let mut force = particle.position;
+            force -= other_particle.position;
+            let magnitude = force.magnitude();
+            if magnitude <= self.rest_lenght {
+                return Vector3::default();
+            }
+            let magnitude = self.spring_constant * (self.rest_lenght - magnitude);
+            force.normalize_inp();
+            force *= -magnitude;
+            force
+        } else {
+            Vector3::default()
         }
-        let magnitude = self.spring_constant * (self.rest_lenght - magnitude);
-        force.normalize_inp();
-        force *= -magnitude;
-        force
     }
 }
 
@@ -273,21 +286,59 @@ impl ParticleForceGenerator for ParticleBuoyancy {
     fn update_force(
         &self,
         particle: &Particle,
-        _others: &[&Particle],
+        _others: &HashMap<usize, Particle>,
         _delta_t: f64,
     ) -> Vector3<f64> {
         let depth = particle.position.y;
         if depth >= self.water_height + self.max_depth {
-            return Vector3::default();
+            return Vector3::new(0.0, 0.0, 0.0);
         }
         let mut force = vector3![0.0, 0.0, 0.0];
         if depth <= self.water_height - self.max_depth {
             force.y = self.density * self.volume;
         } else {
             force.y = self.density * self.volume * (depth - self.max_depth - self.water_height)
-                / 2.0
-                * self.max_depth;
+                / (2.0 * self.max_depth);
         }
         force
+    }
+}
+
+pub struct MouseInteraction {
+    point: Vector3<f64>,
+    strength: f64,
+    radius: f64,
+}
+
+impl MouseInteraction {
+    #[must_use]
+    pub fn new(point: Vector3<f64>, strength: f64, radius: f64) -> Self {
+        Self {
+            point,
+            strength,
+            radius,
+        }
+    }
+}
+
+impl ParticleForceGenerator for MouseInteraction {
+    fn update_force(
+        &self,
+        particle: &Particle,
+        _others: &HashMap<usize, Particle>,
+        _delta_t: f64,
+    ) -> Vector3<f64> {
+        let mut diff = self.point - particle.position;
+        let dist_sq = diff.squared_magnitude();
+
+        if dist_sq < self.radius * self.radius && dist_sq > f64::EPSILON {
+            let dist = dist_sq.sqrt();
+            diff.normalize_inp();
+            // Linear falloff
+            diff *= self.strength * (1.0 - dist / self.radius);
+            diff
+        } else {
+            Vector3::default()
+        }
     }
 }

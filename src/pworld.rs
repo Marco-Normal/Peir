@@ -1,6 +1,5 @@
 use std::collections::HashMap;
 
-use raylib::error::Error;
 use raylib::prelude::RaylibDrawHandle;
 
 use crate::particle::Particle;
@@ -23,6 +22,7 @@ pub struct ParticleWorld {
     contact_index: usize,
     pub contacts: Vec<ParticleContact>,
     pub max_contact: usize,
+    pub global_forces: Vec<Box<dyn ParticleForceGenerator>>,
 }
 
 impl ParticleWorld {
@@ -37,6 +37,7 @@ impl ParticleWorld {
             contact_index: 0,
             contacts: Vec::with_capacity(max_contact),
             max_contact,
+            global_forces: Vec::new(),
         }
     }
     /// Push a particle in to the world. Returns the index of the particle so
@@ -111,15 +112,12 @@ impl ParticleWorld {
             .force_registry
             .registry
             .values()
-            .map(|reg| {
-                (
-                    reg.force.update_force(
-                        &self.particles[&reg.particle],
-                        self.particles.values().collect::<Vec<_>>().as_slice(),
-                        dt,
-                    ),
-                    reg.particle,
-                )
+            .filter_map(|reg| {
+                if let Some(p) = self.particles.get(&reg.particle) {
+                    Some((reg.force.update_force(p, &self.particles, dt), reg.particle))
+                } else {
+                    None
+                }
             })
             .collect::<Vec<_>>();
         #[allow(clippy::missing_panics_doc)]
@@ -129,6 +127,30 @@ impl ParticleWorld {
                 .expect("Index must exist")
                 .add_force(f);
         }
+
+        let global_forces = self
+            .particles
+            .iter()
+            .flat_map(|(id, p)| {
+                self.global_forces
+                    .iter()
+                    .map(|f| (*id, f.update_force(p, &self.particles, dt)))
+            })
+            .collect::<Vec<_>>();
+
+        for (id, force) in global_forces {
+            if let Some(p) = self.particles.get_mut(&id) {
+                p.add_force(&force);
+            }
+        }
+    }
+
+    pub fn push_global_force(&mut self, force: Box<dyn ParticleForceGenerator>) {
+        self.global_forces.push(force);
+    }
+
+    pub fn clear_global_forces(&mut self) {
+        self.global_forces.clear();
     }
     /// Main function that runs a frame of our physics. It has the function of:
     /// 1) Update the forces acting on each particle
